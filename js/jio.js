@@ -27,10 +27,15 @@
     var saveReady = true;      // becomes false only if an existing save could not be read
     var inMenu = true;
     var inSettings = false;
-    var soundOn = true;        // remembered in "gb_sound"; sound stays ON unless you turn it off with key 5
+    // Sound is OFF at all times (settings[0] is forced to false before the game starts).
+    var SPEEDS = [1, 1.5, 1.75, 2];   // key 5 cycles through these
+    var speedIdx = 0;
+    var speedDebt = 0, speedLast = 0;  // emulated milliseconds still owed to the game
+    var locked = true;                 // blank screen until 2, 4, 6, 8 are pressed in order
+    var unlockStep = 0;
     var selectedIdx = 0;
     var romExists = {};        // file -> true/false, filled in by checkRoms()
-    var defaultBar = "2/4/6/8: Move | 1: A | 3: B\n0: Start | 9: Select | 7: Full\n*: Save | 5: Sound | #: Menu";
+    var defaultBar = "2/4/6/8: Move | 1: A | 3: B\n0: Start | 9: Select | 7: Full\n*: SAVE | 5: Speed | #: Menu (no save)";
 
     // Always use textContent so a file name can never be run as HTML.
     function setBar(text) { bar.textContent = text; }
@@ -296,9 +301,13 @@
           flashBar("SAVED (" + SAVE_KEY + ")", 1500);
           if (CloudSave.configured()) {
             pushGame(activeGame, function (err, how) {
-              if (err && err !== "off" && err !== "none") flashBar("CLOUD ERR: " + err, 3000);
-              else if (how === "sent") flashBar("Saved + sent to GitHub", 1800);
+              if (err === "none") flashBar("SAVED. Nothing to send yet", 2000);
+              else if (err) flashBar("CLOUD ERR: " + err, 3500);
+              else if (how === "sent") flashBar("Saved + sent to GitHub", 2000);
+              else if (how === "same") flashBar("Saved. GitHub already has this", 2000);
             });
+          } else {
+            flashBar("SAVED on phone. Cloud is OFF (old files?)", 3000);
           }
         }
       } catch (e) {
@@ -335,11 +344,29 @@
       } catch (e) {}
     }
 
+    // Runs the game against the real clock: 1x = real Game Boy speed, 1.5x = one and a half times, etc.
+    // Each core step is settings[6] ms of game time. If the phone cannot keep up, it simply runs as fast
+    // as it can (a tick never works longer than ~30 ms, so the keys stay responsive).
     function tickFrame() {
       if (!gb) return;
-      gb.stopEmulator &= 1;
-      gb.iterations = 0;
-      gb.run();
+      var now = new Date().getTime();
+      var dt = now - speedLast;
+      speedLast = now;
+      if (dt < 0 || dt > 100) dt = 16;
+      speedDebt += dt * SPEEDS[speedIdx];
+      if (speedDebt > 120) speedDebt = 120;          // never try to catch up on a big backlog
+      var step = settings[6] || 8;
+      while (speedDebt >= step && (new Date().getTime() - now) < 30) {
+        gb.stopEmulator &= 1;
+        gb.iterations = 0;
+        gb.run();
+        speedDebt -= step;
+      }
+    }
+
+    function cycleSpeed() {
+      speedIdx = (speedIdx + 1) % SPEEDS.length;
+      flashBar("Speed " + SPEEDS[speedIdx] + "x", 1200);
     }
 
     // Size everything from the REAL window size (in pixels) instead of CSS "100%",
@@ -379,19 +406,17 @@
 
     function bootEmulator(romBinary) {
       try {
-        try { soundOn = (localStorage.getItem("gb_sound") !== "0"); } catch (e) {}
-        settings[0] = soundOn;
+        settings[0] = false;           // sound always off
+        speedIdx = 0; speedDebt = 0;   // every game starts at 1x
         gb = new GameBoyCore(canvas, romBinary);
         attachSaveHooks(gb);
         gb.start();
         if (saveReady) setBar(defaultBar);
         lockFocus();
         setTimeout(function () {
-          tickFrame();
-          setInterval(tickFrame, 33);
-          setInterval(function () { saveGame(true); }, 30000);
-          // send to GitHub every 5 minutes, only if the save actually changed
-          setInterval(function () { if (activeGame) pushGame(activeGame, null); }, 300000);
+          speedLast = new Date().getTime();
+          setInterval(tickFrame, 16);
+          // MANUAL SAVES ONLY: nothing is saved automatically. Press * to save to the phone and GitHub.
         }, 50);
       } catch (err) {
         gb = null;
@@ -473,16 +498,8 @@
         left = true;
         window.location.href = window.location.pathname;
       }
-      if (gb) {
-        saveGame(true);
-        if (CloudSave.configured() && activeGame) {
-          setBar("Sending save to GitHub...");
-          setTimeout(leave, 6000);                      // give up waiting after 6 s; it retries next start
-          pushGame(activeGame, function () { setTimeout(leave, 100); });
-          return;
-        }
-      }
-      setTimeout(leave, 300);
+      // Going back to the menu does NOT save: anything since your last * press is dropped.
+      setTimeout(leave, 150);
     }
 
     // ---------------- KEYS ----------------
@@ -532,21 +549,32 @@
       }
     }
 
-    function toggleSound() {
-      soundOn = !soundOn;
-      settings[0] = soundOn;
-      try { localStorage.setItem("gb_sound", soundOn ? "1" : "0"); } catch (e) {}
-      if (gb) {
-        if (soundOn) {
-          if (gb.audioHandle) gb.changeVolume(); else gb.initSound();
-        } else if (gb.audioHandle) {
-          gb.audioHandle.changeVolume(0);
-        }
-      }
-      flashBar("Sound " + (soundOn ? "ON" : "OFF"), 1200);
+    function digitOf(e) {
+      if (e.key && e.key.length === 1 && e.key >= "0" && e.key <= "9") return e.key;
+      var c = e.keyCode;
+      if (c >= 48 && c <= 57) return String(c - 48);
+      if (c >= 96 && c <= 105) return String(c - 96);
+      return "";
+    }
+    function unlock() {
+      locked = false;
+      try { window.name = "gb_unlocked"; } catch (e) {}   // stays unlocked when you return from a game with #
+      document.body.className = "";
+      startUI();
+    }
+    function handleLockedKey(e, isDown) {
+      if (!isDown) return;
+      var d = digitOf(e);
+      if (!d) return;
+      e.preventDefault();
+      var want = "2468".charAt(unlockStep);
+      if (d === want) { unlockStep++; }
+      else { unlockStep = (d === "2") ? 1 : 0; }
+      if (unlockStep >= 4) { unlockStep = 0; unlock(); }
     }
 
     function handleKey(e, isDown) {
+      if (locked) { handleLockedKey(e, isDown); return; }
       if (inSettings) { handleSettingsKey(e, isDown); return; }
       if (inMenu) {
         if (isDown) handleMenuKey(e);
@@ -572,7 +600,7 @@
       }
       if (e.key === "5" || e.keyCode === 53 || e.keyCode === 101) {
         e.preventDefault();
-        if (isDown) toggleSound();
+        if (isDown) cycleSpeed();
         return;
       }
       var btn = resolveBtn(e);
@@ -590,17 +618,20 @@
     document.addEventListener("fullscreenchange", fitSoon, false);
     document.addEventListener("mozfullscreenchange", fitSoon, false);
 
-    // Save when the app is hidden or closed, not just every 30 seconds.
-    document.addEventListener("visibilitychange", function () {
-      if (document.hidden && gb) saveGame(true);
-    }, false);
-    window.addEventListener("pagehide", function () { if (gb) saveGame(true); }, false);
+    // (No automatic save when the app is hidden or closed: press * to save.)
 
     window.onload = function () {
       lockFocus();
       fitScreen();
       CloudSave.setupFromHash();     // one-time setup via  jio.html#sync=owner/repo@main:TOKEN
       updateCloudLine();
+      var already = false;
+      try { already = (window.name === "gb_unlocked"); } catch (e) {}
+      if (already) { locked = false; document.body.className = ""; startUI(); }
+      // otherwise: blank dark screen until 2, 4, 6, 8 are pressed
+    };
+
+    function startUI() {
       var qRom = getQueryRom();
       if (qRom) {
         var found = null;
@@ -611,7 +642,6 @@
       } else {
         renderMenu();
         checkRoms();
-        setTimeout(syncAll, 1500);   // back up any local save the repo has not seen yet
       }
-    };
+    }
   

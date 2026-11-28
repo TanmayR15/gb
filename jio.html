@@ -71,6 +71,7 @@
       color: #888;
       text-align: center;
     }
+    body.locked #wrap > * { display: none !important; }
     #settings {
       display: none;
       width: 232px;
@@ -120,7 +121,8 @@
     }
   </style>
 </head>
-<body>
+<body class="locked">
+  <script>try { if (window.name === "gb_unlocked") document.body.className = ""; } catch (e) {}</script>
   <div id="wrap">
     <div id="menu">
       <div id="menu-title">SELECT GAME</div>
@@ -154,8 +156,8 @@
   <script src="js/other/resize.js"></script>
   <script src="js/GameBoyCore.js"></script>
   <script src="js/GameBoyIO.js"></script>
-  <script src="sync-config.js"></script>
-  <script src="js/other/cloudsave.js"></script>
-  <script src="js/jio.js"></script>
+  <script src="sync-config.js?v=4"></script>
+  <script src="js/other/cloudsave.js?v=4"></script>
+  <script src="js/jio.js?v=4"></script>
 </body>
 </html>
