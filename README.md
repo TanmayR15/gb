@@ -1,4 +1,4 @@
-# GB Web for Jio Phone
+# GameBoy Web for Jio Phone
 
 A Game Boy / Game Boy Color player that runs in the browser of a Jio keypad phone (KaiOS). It is a keypad-friendly launcher built on top of the open-source **GameBoy Online** emulator, with manual saves, optional cloud backup to GitHub, speed control and a secret unlock.
 
